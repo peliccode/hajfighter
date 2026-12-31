@@ -207,7 +207,7 @@ function blesse(o,d){o.hp-=d*(DEF[o.c].res||1)*(o.mur>0?.5:1)}
 function stepF(S,i,live){
   const f=S.f[i],o=adv(S,i),h=live?f.inp:0;
   f.t++;
-  for(const k of["bt","chT","cc","inv","force","vit","ju","mur"])if(f[k]>0)f[k]--;
+  for(const k of["bt","chT","cc","inv","force","vit","ju","mur","coinT"])if(f[k]>0)f[k]--;
   if(!live)f.bt=f.ju=0;
   if(live){
     if(f.brule>0&&--f.brule%24===0){f.hp-=1.2;ev(S,"flamme",f.x,f.y-120)}
@@ -224,6 +224,7 @@ function stepF(S,i,live){
   let libre=f.st==="idle"||f.st==="walk"||f.st==="guard"||f.st==="jump";
   if(f.st==="atk")coup(S,i,air);
   else if((f.st==="hurt"||f.st==="berde"||f.st==="down")&&f.t>=f.dur&&!air){if(f.st!=="hurt")f.inv=36;etat(f,"idle");libre=true}
+  else if(f.st==="emerge"){if(f.t>=f.dur){etat(f,"idle");libre=true}}
   else if(f.st==="cast"){
     if(f.t===16){
       if(f.c==="charles")rugit(S,i);
@@ -265,12 +266,17 @@ function stepF(S,i,live){
     if(f.y>=SOL){f.y=SOL;f.vy=0;ev(S,"pas",f.x,SOL);if(f.st==="hurt"&&f.dur>=50)etat(f,"down",34)}
   }
 }
-function lance(f,k){f.atk=k;f.touche=0;f.mord=0;if(f.y>=SOL)f.vx=f.face*4;etat(f,"atk")}
+function lance(f,k){f.atk=k;f.touche=0;f.mord=0;f.touchePara=0;if(f.y>=SOL)f.vx=f.face*4;etat(f,"atk")}
 function coup(S,i,air){
   const f=S.f[i],a=coupDe(f),m=S.m;
   if(f.t>=a.s&&f.t<a.s+a.a){
     if(a.elan)f.vx=f.face*a.elan;
     if(a.tir)tire(S,f,a);
+    // Invasion des chaussettes parachutistes : un coup de pied bien placé les fait tomber avant l'atterrissage.
+    if(S.type==="para"&&f.atk==="K"&&!f.eq&&!f.touchePara){
+      const s=S.f.find(o=>o.eq&&o.st==="chute"&&Math.abs(o.x-f.x)<120);
+      if(s){f.touchePara=1;popParachute(S,s)}
+    }
     if(!f.touche||a.multi){
       const t=cibles(S,i).filter(o=>{const d=(o.x-f.x)*f.face,l=DEF[o.c].lg||0;return d>-30-l&&d<a.r+l&&Math.abs(o.y-f.y)<150&&o.inv<=0&&o.st!=="down"&&o.st!=="ko"});
       if(t.length>1)t.sort((p,q)=>Math.abs(p.x-f.x)-Math.abs(q.x-f.x));
@@ -288,7 +294,23 @@ function coup(S,i,air){
   if(f.touche===2&&!air&&f.t>a.s+a.a&&f.bt>0&&(f.buf[0]==="P"||f.buf[0]==="K")){const k=f.buf[0];consomme(f);vise(S,f,adv(S,i));lance(f,k)}
   else if(f.t>=a.e){if(f.touche!==2)f.ch="";etat(f,air?"jump":"idle")}
 }
+// En 1v1 seulement : repousser l'adversaire dans un coin et l'y marteler finit par le téléporter de l'autre côté.
 function frappe(S,i,a,o,second){
+  frappeInterne(S,i,a,o,second);
+  if(!S.coop)campingCheck(S,S.f[i],o);
+}
+function campingCheck(S,f,o){
+  if(o.st==="guard"||o.st==="ko"||o.hp<=0)return;
+  const bord=o.x<=(o.x0??X0)+3||o.x>=(o.x1??X1)-3;
+  if(!bord||Math.abs(f.x-o.x)>=ECART+60){o.coin=0;return}
+  o.coin=(o.coin||0)+1;
+  if(o.coin>=4&&!(o.coinT>0)){
+    o.x=o.x<=(o.x0??X0)+3?(o.x1??X1)-90:(o.x0??X0)+90;
+    o.vx=0;o.inv=28;o.coin=0;o.coinT=210;etat(o,"idle");
+    ev(S,"tp",o.x,o.y-200);
+  }
+}
+function frappeInterne(S,i,a,o,second){
   const f=S.f[i],dir=o.x>=f.x?1:-1,m=DEF[f.c].deg*(f.force>0?1.5:1)*(f.eq?S.dif:1),lourd=DEF[o.c].lg;
   const hx=o.x-dir*50,hy=o.y-(f.atk==="P"?170:110);
   if(o.st==="guard"){blesse(o,a.d*m*.2);if(S.coop)o.inv=a.multi?60:20;o.vx=dir*8;f.vx=-dir*4;f.ch="";jauge(f,3);jauge(o,4);ev(S,"bloc",hx,hy);return}
@@ -336,16 +358,75 @@ function stepMeowl(S){
 }
 // ---------- Coop : trois peluches contre des vagues, puis un boss ----------
 const LARGE=1730,VAGUES=[
-  {l:"cccc",max:3,pv:1,dif:.9},{l:"cclcccl",max:4,pv:1.15,dif:1},{l:"clcclccl",max:4,pv:1.35,dif:1.15},{l:"clclcclclc",max:5,pv:1.5,dif:1.3},{l:"m",max:1,pv:1,dif:1.35}];
+  {l:"ccccc",max:4,pv:1,dif:.9},{l:"cclccccl",max:5,pv:1.15,dif:1},{l:"clcclcccl",max:5,pv:1.35,dif:1.15},{l:"clclcclclcc",max:6,pv:1.5,dif:1.3},
+  // Phase spéciale : les chaussettes parachutistes. Pas de "file" d'arrivée au sol : elles tombent du ciel.
+  {l:"",max:0,pv:1.25,dif:1.2,type:"para",quota:12,maxChute:4},
+  {l:"m",max:1,pv:1,dif:1.35}];
+const NB_VAGUES=VAGUES.length-1;
 const TYPES={c:"chaussette",l:"lessive",m:"machine"},EQUIPE=["blahaj","beluga","charles"];
 function nouvelleCoop(eq){
-  const S={coop:1,wins:[0,0],round:1,clock:MANCHE,stop:0,m:null,mn:0,b:null,pud:null,win:-1,ev:[],pr:[],id:3,nargue:0,res:""};
+  const S={coop:1,wins:[0,0],round:1,clock:MANCHE,stop:0,m:null,mn:0,b:null,pud:null,win:-1,ev:[],pr:[],id:3,nargue:0,res:"",spk:0};
   S.f=eq.map((c,i)=>Object.assign(peluche(c,480+i*260,1),{id:i,eq:0,x0:90,x1:LARGE-90,mur:0}));
   vague(S,0);return S;
 }
-function vague(S,n){const v=VAGUES[n];Object.assign(S,{vague:n,file:v.l,max:v.max,pvm:v.pv,dif:v.dif,ph:"intro",t:0,sp:0})}
+function vague(S,n){const v=VAGUES[n];Object.assign(S,{vague:n,file:v.l,max:v.max,pvm:v.pv,dif:v.dif,ph:"intro",t:0,sp:0,type:v.type||"",paraKicked:0,paraQuota:v.quota||0,paraMax:v.maxChute||0})}
+// Fait apparaître une chaussette suspendue à un parachute (un slip !) tout en haut de l'arène.
+function spawnParachute(S){
+  const cx=160+Math.random()*(LARGE-320),dur=260+(Math.random()*140|0),y0=SOL-480-Math.random()*110;
+  const f=Object.assign(peluche("chaussette",cx,Math.random()<.5?1:-1),{
+    id:S.id++,eq:1,x0:-9999,x1:LARGE+9999,w:0,ci:-1,mur:0,
+    chx:cx,chA:40+Math.random()*70,chF:.018+Math.random()*.022,chPh:Math.random()*6.28,chY0:y0});
+  f.y=y0;f.hp=f.max=Math.round(f.max*S.pvm);
+  etat(f,"chute",dur);
+  S.paraSpawned=(S.paraSpawned||0)+1;
+  ev(S,"para",f.x,f.y-30);
+  S.f.push(f);
+}
+// Descente du parachute : chute lente, trajectoire qui ondule, puis atterrissage (devient un ennemi normal).
+function stepChute(S,f){
+  f.t++;
+  const prog=Math.min(1,f.t/f.dur);
+  f.y=f.chY0+(SOL-f.chY0)*prog;
+  f.x=f.chx+Math.sin(f.t*f.chF+f.chPh)*f.chA;
+  if(prog>=1){
+    f.x0=-120;f.x1=LARGE+120;f.ci=-1;f.w=0;f.inv=45;f.y=SOL;
+    etat(f,"idle");
+    ev(S,"atterrit",f.x,f.y-30);
+  }
+}
+// Un coup de pied réussi avant l'atterrissage élimine la chaussette et compte dans le quota.
+function popParachute(S,o){
+  o.popped=1;S.paraKicked=(S.paraKicked||0)+1;
+  ev(S,"pop",o.x,o.y-60);
+}
+// Termine la phase en cours : soin, Meowl, puis la vague suivante.
+function passeVague(S){
+  S.ph="pause";S.t=0;S.pr=[];ev(S,"cloche",LARGE/2,300);
+  for(const f of S.f)if(!f.eq){if(f.st==="ko")releve(S,f,.45);else f.hp=Math.min(f.max,f.hp+f.max*.2)}
+  S.m={x:-60,d:1,st:"walk",t:0,b:["vie","force","vitesse"][Math.random()*3|0],by:0};ev(S,"miaou",640,300);
+}
+// Points de sortie de terre, répartis au milieu de l'arène pour que les chaussettes ne se superposent pas.
+const MILIEU=LARGE/2,SORTIES=[-320,-160,0,160,320].map(d=>MILIEU+d);
+function pointSortie(S){
+  for(let n=0;n<SORTIES.length;n++){
+    const k=(S.spk+n)%SORTIES.length,x=SORTIES[k];
+    if(!S.f.some(f=>f.eq&&Math.abs(f.x-x)<150)){S.spk=(k+1)%SORTIES.length;return x}
+  }
+  S.spk=(S.spk+1)%SORTIES.length;return SORTIES[S.spk];
+}
 function apparait(S,k,x){
-  const c=TYPES[k],f=Object.assign(peluche(c,x,x<LARGE/2?1:-1),{id:S.id++,eq:1,x0:-120,x1:LARGE+120,w:50,ci:-1,mur:0});
+  const c=TYPES[k];
+  if(k==="c"&&Math.random()<.5){
+    // Une chaussette sur deux émerge du sol au milieu de l'arène, invulnérable le temps de sortir.
+    // Les autres gardent l'entrée d'origine : elles arrivent en marchant depuis les côtés (voir plus bas).
+    const sx=pointSortie(S),allies=S.f.filter(o=>!o.eq&&vivant(o)),cible=allies.length?allies[Math.random()*allies.length|0]:null;
+    const f=Object.assign(peluche(c,sx,cible&&cible.x<sx?-1:1),{id:S.id++,eq:1,x0:-120,x1:LARGE+120,w:50,ci:-1,mur:0});
+    f.hp=f.max=Math.round(f.max*S.pvm);
+    etat(f,"emerge",56);f.inv=60;
+    ev(S,"sort",f.x,f.y-30);
+    S.f.push(f);return f;
+  }
+  const f=Object.assign(peluche(c,x,x<LARGE/2?1:-1),{id:S.id++,eq:1,x0:-120,x1:LARGE+120,w:50,ci:-1,mur:0});
   f.hp=f.max=Math.round(f.max*S.pvm);S.f.push(f);return f;
 }
 function releve(S,f,part){f.hp=Math.max(f.hp,f.max*part);f.inv=90;etat(f,"idle");ev(S,"releve",f.x,f.y-240)}
@@ -386,7 +467,10 @@ function ennemi(S,i){
 function stepCoop(S){
   const live=S.ph==="fight"||S.ph==="pause",n=S.f.length;
   if(S.nargue>0)S.nargue--;
-  for(let i=0;i<n;i++){if(S.f[i].eq&&S.ph==="fight")ennemi(S,i);stepF(S,i,live)}
+  for(let i=0;i<n;i++){
+    if(S.f[i].st==="chute"){stepChute(S,S.f[i]);continue}
+    if(S.f[i].eq&&S.ph==="fight")ennemi(S,i);stepF(S,i,live);
+  }
   const mechants=S.f.filter(f=>f.eq&&f.st!=="ko");
   for(const f of mechants){
     if(DEF[f.c].lg)continue;
@@ -407,20 +491,25 @@ function stepCoop(S){
     }
     return p.x>-150&&p.x<LARGE+150&&p.y<SOL+12;
   });
-  for(const f of S.f)if(f.hp<=0&&f.st!=="ko"){f.hp=0;f.bl=f.ring=f.brule=f.mur=0;etat(f,"ko");ev(S,f.c==="machine"?"ko":f.eq?"pouf":"tombe",f.x,f.y-70)}
-  S.f=S.f.filter(f=>!(f.eq&&f.st==="ko"&&f.t>(f.c==="machine"?1e9:34)));
+  for(const f of S.f)if(f.hp<=0&&f.st!=="ko"&&f.st!=="chute"){f.hp=0;f.bl=f.ring=f.brule=f.mur=0;etat(f,"ko");ev(S,f.c==="machine"?"ko":f.eq?"pouf":"tombe",f.x,f.y-70)}
+  S.f=S.f.filter(f=>!(f.eq&&f.st==="ko"&&f.t>(f.c==="machine"?1e9:34))&&!f.popped);
   if(S.ph==="intro"){if(S.t===70)ev(S,"cloche",LARGE/2,300);if(S.t>=110){S.ph="fight";S.t=0}}
   else if(S.ph==="fight"){
     const vifs=S.f.filter(f=>f.eq&&vivant(f));
-    if(S.file&&vifs.length<S.max&&--S.sp<=0){apparait(S,S.file[0],S.file[0]==="m"||S.id%2?LARGE+100:-100);S.file=S.file.slice(1);S.sp=70}
+    if(S.type==="para"){
+      const chutes=S.f.filter(f=>f.st==="chute").length;
+      if(S.paraKicked<S.paraQuota&&chutes<S.paraMax&&--S.sp<=0){spawnParachute(S);S.sp=55+(Math.random()*55|0)}
+    }else if(S.file&&vifs.length<S.max&&--S.sp<=0){apparait(S,S.file[0],S.file[0]==="m"||S.id%2?LARGE+100:-100);S.file=S.file.slice(1);S.sp=52}
     if(!S.f.some(f=>!f.eq&&vivant(f)))finCoop(S,"perdu");
+    else if(S.type==="para"){
+      if(S.paraKicked>=S.paraQuota){
+        for(const f of S.f)if(f.eq){if(f.st==="chute")f.popped=1;else{f.hp=0;etat(f,"ko")}}
+        passeVague(S);
+      }
+    }
     else if(S.vague===VAGUES.length-1?S.f.some(f=>f.c==="machine"&&f.st==="ko"):!S.file&&!vifs.length){
       if(S.vague===VAGUES.length-1){for(const f of vifs)f.hp=0,etat(f,"ko");finCoop(S,"gagne")}
-      else{
-        S.ph="pause";S.t=0;S.pr=[];ev(S,"cloche",LARGE/2,300);
-        for(const f of S.f)if(!f.eq){if(f.st==="ko")releve(S,f,.45);else f.hp=Math.min(f.max,f.hp+f.max*.2)}
-        S.m={x:-60,d:1,st:"walk",t:0,b:["vie","force","vitesse"][Math.random()*3|0],by:0};ev(S,"miaou",640,300);
-      }
+      else passeVague(S);
     }
   }else if(S.ph==="pause"){if(S.t>=400)vague(S,S.vague+1)}
   else if(S.ph==="end"&&S.t>=200){S.ph="over";S.t=0}
@@ -597,16 +686,46 @@ function dessinePeluche(f,t){
 }
 const TEINTES=[["#d8483a","#fff4df"],["#4f9a5b","#ffd98f"],["#b0689a","#fff4df"],["#3f8fae","#ffd98f"]];
 const CHAUS=V("M-34 0L-36-84C-40-140-6-158 40-154C86-150 92-108 60-100C36-96 30-88 30-66L32 0Z");
+// Le parachute de l'invasion : très exactement un slip, pour l'absurde.
+const SLIP=V("M-72-42C-82-8-58 26-18 30L-9 10C0 16 0 16 9 10L18 30C58 26 82-8 72-42C74-74 40-90 0-90C-40-90-74-74-72-42Z");
+function dessineParachute(f,t){
+  const sway=Math.sin(f.t*.05+f.id)*16;
+  g.save();
+  g.strokeStyle=INK;g.lineWidth=3;
+  g.beginPath();g.moveTo(sway*.3,-150);g.lineTo(-30,-232);g.moveTo(sway*.3,-150);g.lineTo(30,-232);
+  g.moveTo(-12,-158);g.lineTo(-8,-228);g.moveTo(12,-158);g.lineTo(8,-228);g.stroke();
+  g.save();g.translate(sway,-278);g.rotate(sway*.0035);
+  peint(SLIP,"#fff4df",5);
+  g.beginPath();g.roundRect(-68,-90,136,20,10);g.fillStyle="#e4472f";g.fill();g.lineWidth=4;g.strokeStyle=INK;g.stroke();
+  for(const dx of[-28,0,28])disque(dx,-4,6,"#f5b82e",2.5);
+  g.restore();
+  g.save();g.scale(f.face,1);
+  const[c1,c2]=TEINTES[f.id%4];
+  peint(CHAUS,c1,0);
+  g.save();g.clip(CHAUS);g.fillStyle=c2;for(const y of[-78,-54,-30])g.fillRect(-60,y,120,11);disque(70,-124,30,c2);g.restore();
+  g.lineWidth=5;g.strokeStyle=INK;g.stroke(CHAUS);
+  g.beginPath();g.roundRect(-41,-16,80,20,8);g.fillStyle=c2;g.fill();g.stroke();
+  courbe(84,-114,68,-106,50,-114,INK,4);
+  disque(24,-134,8,"#fff",3);disque(26,-136,3,INK);disque(50,-134,8,"#fff",3);disque(52,-136,3,INK);
+  g.restore();
+  g.restore();
+}
 function dessineEnnemi(f,t){
   const a=f.st==="atk"?coupDe(f):null,arme=a&&f.t<a.s,frappe=a&&f.t>=a.s&&f.t<a.s+a.a+6;
   g.lineCap=g.lineJoin="round";g.save();g.translate(f.x,f.y);
   if(f.c==="machine"){dessineMachine(f,t,a,arme,frappe);g.restore();return}
+  if(f.st==="chute"){dessineParachute(f,t);g.restore();return}
   let rot=0,dy=0;
+  const sort=f.st==="emerge"?Math.min(1,f.t/f.dur):null;
   if(f.st==="walk"){rot=Math.sin(t*.25)*.09;dy=-Math.abs(Math.sin(t*.25))*12}
   if(arme)rot=-.3*f.t/a.s+(f.t%4<2?.04:0);if(frappe)rot=.35;
   if(f.st==="hurt")rot=-.3;if(f.st==="berde")rot=Math.sin(t*.3)*.1;
   if(f.st==="down"){rot=-1.45*Math.min(1,f.t/9);dy=-30*Math.min(1,f.t/9)}
   if(f.st==="ko"){const u=Math.max(.01,1-f.t/34);g.scale(u,u);rot=-f.t*.2}
+  if(sort!==null){
+    // Sortie de terre : la peluche reste masquée sous le niveau du sol puis remonte peu à peu.
+    g.save();g.beginPath();g.rect(-95,-260,190,260);g.clip();g.translate(0,(1-sort)*(1-sort)*210);
+  }
   g.translate(0,dy);g.scale(f.face,1);g.rotate(rot);
   const col=f.brule>0&&t%10<5?"#ffb27a":null,mal=f.st==="hurt"||f.st==="down"||f.st==="ko"||f.st==="berde";
   const yeux=(x,y,d)=>{for(const s of[0,d]){if(mal)trait([x+s-6,y-6,x+s+6,y+6,x+s,y,x+s+6,y-6,x+s-6,y+6],INK,4);else{disque(x+s,y,10,"#fff",3);disque(x+s+3,y+1,4.5,INK)}}if(!mal){trait([x-12,y-17,x+10,y-9],INK,5);trait([x+d+12,y-17,x+d-8,y-9],INK,5)}};
@@ -625,11 +744,15 @@ function dessineEnnemi(f,t){
     yeux(-12,-104,30);if(arme)disque(4,-76,9,"#7c2530",4);else courbe(-8,-76,4,-84,18,-76,INK,4);
     if(arme)disque(74,-105,6+f.t*.7,"#cfeef8cc",3);
   }
+  if(sort!==null)g.restore();
   g.restore();
+  if(sort!==null&&sort<.92)disque(f.x,f.y+2,66*(1-sort),"#cdbfae",4,9);
   const cy=f.y-(f.c==="chaussette"?200:215);
+  if(sort===null){
   if(f.st!=="ko"&&f.hp<f.max){g.fillStyle=INK;g.fillRect(f.x-42,cy,84,13);g.fillStyle="#e4472f";g.fillRect(f.x-39,cy+3,78*Math.max(0,f.hp/f.max),7)}
   if(arme)texte("!",f.x,cy-28,46,"#ffd34d");
   if(f.st==="berde"||f.st==="down")for(let i=0;i<3;i++){const q=t*.09+i*TAU/3;etoile(f.x+Math.cos(q)*40,cy+22+Math.sin(q)*10,10,"#ffd34d")}
+  }
   if(f.bl>0){g.save();g.translate(f.x-f.face*20,f.y-95+Math.sin(t*.7)*4);g.scale(-f.face*.95,.95);blari(t);g.restore()}
 }
 function dessineMachine(f,t,a,arme,frappe){
@@ -784,6 +907,7 @@ function joueEv(e){
     case"griffe":part("griffe",x,y,{max:28});part("txt",x,y-120,{a:"Miaou !!",c:"#ff8d7c",s:1.1,vy:-1,max:55});son("griffe");secousse=10;break;
     case"miaou":son("miaou");break;case"ronron":part("coeur",x,y-60,{vy:-1.2,max:50});son("ronron");break;
     case"saut":gerbe("rond",4,x,y,4,{c:"#cdbfae"});son("saut");break;case"pas":gerbe("rond",3,x,y,4,{c:"#cdbfae"});break;
+    case"sort":gerbe("rond",10,x,y,7,{c:"#cdbfae",s:1.1});son("pouf");break;
     case"non":part("txt",x,y,{a:"Jauge pas pleine",c:"#fff4df",s:.7,vy:-1,max:40});son("non");break;
     case"seisme":secousse=22;gerbe("rond",14,x,y,15,{c:"#cdbfae"});son("ko");break;
     case"pouf":gerbe("rond",7,x,y,8,{c:"#fff4df",s:1.6});gerbe("etoile",3,x,y,8,{c:"#ffd34d"});son("pouf");break;
@@ -792,6 +916,10 @@ function joueEv(e){
     case"rage":part("txt",x,y,{a:"Essorage !!",c:"#ff7a5c",s:1.6,vy:-.4,max:90});secousse=20;son("rugit");break;
     case"tir":gerbe("rond",5,x,y,7,{c:"#cfeef8"});son("glou");break;case"alerte":son("alerte");break;
     case"cloche":son("cloche");break;case"tic":son("tic");break;case"ko":secousse=22;son("ko");break;
+    case"para":gerbe("rond",6,x,y,5,{c:"#fff4df"});son("saut");break;
+    case"atterrit":gerbe("rond",8,x,y,7,{c:"#cdbfae"});son("pouf");break;
+    case"pop":gerbe("etoile",10,x,y,8,{c:"#ffd34d"});part("txt",x,y-40,{a:"+1 🪂",c:"#ffd34d",s:1,vy:-1.2,max:44});son("bonus");break;
+    case"tp":gerbe("etoile",14,x,y,10,{c:"#9fdcf2"});part("txt",x,y-60,{a:"Téléporté !",c:"#9fdcf2",s:1.1,vy:-1,max:50});son("tp");secousse=6;break;
   }
 }
 function stepFx(){fx=fx.filter(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=p.gr;p.vx*=.96;return++p.n<p.max});secousse*=.85}
@@ -865,7 +993,10 @@ function hudCoop(S,noms){
   });
   const b=S.f.find(f=>f.c==="machine");
   if(b){texte(DEF.machine.nom,640,134,26,"#ffd34d");barre(290,154,700,24,Math.max(0,b.hp/b.max),b.hp<b.max/2?"#e4472f":"#b0689a");g.fillStyle=INK;g.fillRect(638.5,154,3,24)}
-  else if(S.ph!=="end"){const n=S.file.length+S.f.filter(f=>f.eq&&f.st!=="ko").length;texte(S.vague<4?`Vague ${S.vague+1} sur 4`+(n&&S.ph==="fight"?` · ${n} ennemi${n>1?"s":""}`:""):"Boss final",640,136,25,"#fff4df")}
+  else if(S.ph!=="end"){
+    if(S.type==="para")texte(`🪂 Chaussettes parachutistes kickées : ${S.paraKicked} / ${S.paraQuota}`,640,136,24,"#fff4df");
+    else{const n=S.file.length+S.f.filter(f=>f.eq&&f.st!=="ko").length;texte(S.vague<NB_VAGUES?`Vague ${S.vague+1} sur ${NB_VAGUES}`+(n&&S.ph==="fight"?` · ${n} ennemi${n>1?"s":""}`:""):"Boss final",640,136,25,"#fff4df")}
+  }
 }
 function scene(S,noms){
   g.save();
@@ -903,7 +1034,11 @@ function annonce(S){
   let a="",b="";
   if(S.coop){
     const boss=S.vague===VAGUES.length-1;
-    if(S.ph==="intro"){a=boss?"Boss final !":"Vague "+(S.vague+1);b=boss?DEF.machine.nom:""}
+    if(S.ph==="intro"){
+      if(boss){a="Boss final !";b=DEF.machine.nom}
+      else if(S.type==="para"){a="Invasion des chaussettes parachutistes !";b="🪂 Kicke-les avant qu'elles n'atterrissent"}
+      else{a="Vague "+(S.vague+1);b=""}
+    }
     else if(S.ph==="pause"&&S.t<150){a="Vague terminée !";b="Meowl passe : caresse-le pour toute l'équipe"}
     else if(S.ph==="end"){a=S.res==="gagne"?"Victoire !":"Tous à terre…"}
   }else
@@ -957,6 +1092,7 @@ const SONS={
   rugit(){note(170,60,.7,.4,"sawtooth");note(176,55,.7,.35,"square",.02);souffle(.6,.6,420)},
   pouf(){souffle(.16,.45,900);note(420,140,.14,.2,"triangle")},
   alerte(){note(660,700,.06,.09)},
+  tp(){note(300,1200,.18,.25,"sine");note(150,900,.22,.2,"sine",.05)},
   clic(){note(620,820,.06,.13)},
   gage(){[392,523,659,523,784].forEach((f,i)=>note(f,f,.15,.2,"square",i*.1))}
 };
@@ -1057,7 +1193,7 @@ function ecranCmds(){
   const co=enCoop(),c=co?app.equipe:[app.choix,autre(app.choix)],n=nomsJ();
   $("#cols").classList.toggle("trois",co);
   noteD=noteD||$("#noteM").innerHTML;
-  $("#noteM").innerHTML=co?"<b>Quatre vagues, puis le boss.</b> Si un ami est à terre, reste près de lui et appuie sur Câlin pour le relever. Saute par-dessus l'eau du boss.":noteD;
+  $("#noteM").innerHTML=co?`<b>${NB_VAGUES} vagues, puis le boss.</b> Si un ami est à terre, reste près de lui et appuie sur Câlin pour le relever. Pendant l'invasion de chaussettes parachutistes, kicke-les avant qu'elles n'atterrissent. Saute par-dessus l'eau du boss.`:noteD;
   $("#cols").innerHTML=c.map((p,i)=>{
     const ordi=app.mode==="solo"?i===1:app.mode==="net"&&i!==net.role,a=t[co?0:i];
     const touches=ordi?"":tactile?`<dt>Boutons</dt><dd>à l'écran, ${app.mode==="duo"?(i?"moitié droite":"moitié gauche"):"en bas"}</dd><dt>Câlin</dt><dd>${co?"relever un ami, caresser Meowl":"caresser Meowl"}</dd>`:
@@ -1191,7 +1327,7 @@ function statut(){
   const mode=co?"Coop à 3":"Duel en ligne",party=net.n?{size:[Math.min(net.n,net.places),net.places]}:undefined;
   if(net.role>=net.places)return{details:mode,state:net.n?"Regarde le combat":"Rejoint le salon"};
   const moi=nom(co?app.equipe[net.role]:net.role?autre(app.choix):app.choix);
-  return{details:joue?mode+" : "+(co?(S.vague<4?`vague ${S.vague+1} sur 4`:"boss final"):"manche "+S.round):mode,state:(joue?"Joue ":"Se prépare avec ")+moi,party};
+  return{details:joue?mode+" : "+(co?(S.vague<NB_VAGUES?`vague ${S.vague+1} sur ${NB_VAGUES}`:"boss final"):"manche "+S.round):mode,state:(joue?"Joue ":"Se prépare avec ")+moi,party};
 }
 if(EN_LIGNE){
   $("#bNet").hidden=false;

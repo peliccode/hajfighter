@@ -31,7 +31,9 @@ Pendant la partie, le profil affiche « Joue à » suivi du nom de l'application
 Ne mets jamais le Client Secret dans le code ni sur GitHub. Chaque joueur doit accepter une fois la demande de Discord. Sans ces réglages, ou s'il refuse, le jeu marche normalement, sans statut détaillé.
 
 ## Le mode Coop à 3
-Blahaj, Beluga et Charles affrontent ensemble 4 vagues, puis un boss : la Machine à Laver. Charles n'existe que dans ce mode.
+Blahaj, Beluga et Charles affrontent ensemble 5 vagues, puis un boss : la Machine à Laver. Charles n'existe que dans ce mode.
+
+L'une des vagues est l'invasion des chaussettes parachutistes 🪂 : des chaussettes descendent du ciel accrochées à un parachute (un slip). Il faut en kicker un bon nombre avant qu'elles n'atterrissent pour réussir la vague. Celles qui touchent le sol sans avoir été kickées perdent leur parachute et deviennent des chaussettes bien normales, à combattre comme les autres.
 
 - Dans le salon, chacun clique sur la peluche qu'il veut. Si elle est prise, les deux joueurs échangent.
 - S'il manque du monde, l'ordinateur prend les places libres, au niveau choisi dans le menu par le joueur 1.
